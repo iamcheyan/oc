@@ -7,6 +7,20 @@ import { createSolidTransformPlugin } from "@opentui/solid/bun-plugin"
 
 const root = path.resolve(import.meta.dirname, "../../..")
 const pkg = path.join(root, "packages/opencode-vim")
+
+// Host versions come from the workspace catalog so the bundled plugin always
+// matches the OpenTUI/Solid copies the CLI binary ships with.
+const catalog = ((await Bun.file(path.join(root, "package.json")).json()) as {
+  workspaces?: { catalog?: Record<string, string> }
+}).workspaces?.catalog ?? {}
+const hostVersions = {
+  "@opentui/core": catalog["@opentui/core"],
+  "@opentui/solid": catalog["@opentui/solid"],
+  "solid-js": catalog["solid-js"],
+}
+for (const [name, version] of Object.entries(hostVersions)) {
+  if (!version) throw new Error(`Missing catalog version for ${name}`)
+}
 const outdir = path.resolve(root, process.argv.find((arg) => arg.startsWith("--outdir="))?.slice("--outdir=".length) ?? "fork/dist/plugin")
 if (outdir === pkg || outdir.startsWith(pkg + path.sep)) throw new Error("--outdir must be outside packages/opencode-vim")
 
@@ -48,11 +62,7 @@ await Bun.write(
         "./package.json": "./package.json",
       },
       opencode: { type: "tui-plugin", id: "opencode.vim" },
-      dependencies: {
-        "@opentui/core": "0.6.6",
-        "@opentui/solid": "0.6.6",
-        "solid-js": "1.9.15",
-      },
+      dependencies: hostVersions,
     },
     null,
     2,
@@ -67,8 +77,7 @@ try {
   await mkdir(path.dirname(bundle), { recursive: true })
   await cp(outdir, bundle, { recursive: true })
 
-  const expectedVersions = { "@opentui/core": "0.6.6", "@opentui/solid": "0.6.6", "solid-js": "1.9.15" }
-  for (const [name, version] of Object.entries(expectedVersions)) {
+  for (const [name, version] of Object.entries(hostVersions)) {
     const scope = name.replaceAll("/", "+")
     const candidates = [...new Bun.Glob(`${scope}@*/node_modules/${name}/package.json`).scanSync({ cwd: path.join(root, "node_modules/.bun") })]
     const manifestPath = candidates
