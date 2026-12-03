@@ -2,7 +2,7 @@
 
 import { parseArgs } from "util"
 
-const repo = "anomalyco/opencode"
+const repo = process.env.TARGET_REPOSITORY ?? process.env.GITHUB_REPOSITORY ?? "anomalyco/opencode"
 const days = 60
 const eligibleLabels = new Set(["triaging", "needs info"])
 const msg = `Closing this issue because it has been waiting for more information with no activity for ${days} days. If this still happens and you can share the requested details, please open a new issue.`

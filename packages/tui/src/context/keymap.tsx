@@ -176,7 +176,9 @@ function TextareaBindings() {
         "input.delete.word.backward",
         "input.select.all",
         "input.submit",
-      ].flatMap((command) => config.keybinds.get(command)),
+        // FORK-SEAM (opencode-vim): config bindings are typed for Renderable/KeyEvent, while
+        // @opentui/keymap types this parameter with the base Binding defaults.
+      ].flatMap((command) => config.keybinds.get(command)) as unknown as Binding[],
     ),
   }))
   return null

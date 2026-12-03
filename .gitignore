@@ -38,3 +38,18 @@ tsconfig.tsbuildinfo
 
 # Legal drafts pending review are kept outside the repository; never copy them in.
 legal-drafts-private/
+
+# Fork local dev
+.antigravitycli/
+.aider.chat.history.md
+.aider.input.history
+.aider.tags.cache.v4/
+screen/
+test/
+.oc/quick-model.jsonc
+.oc/vim.jsonc
+.oc/routing.jsonc
+.opencode/mina-routing.jsonc
+# Leftover workspace directories from the pre-2.4 layout
+packages/posts/
+services/www/

@@ -1,0 +1,137 @@
+name: Fork Build
+
+on:
+  push:
+    branches: ["*"]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            artifact_name: fork-build-macos-arm64
+          - os: ubuntu-latest
+            artifact_name: fork-build-linux-x64
+
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fetch upstream dev
+        run: git fetch https://github.com/anomalyco/opencode.git dev:refs/remotes/upstream/dev
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Check upstream seam allowlist
+        run: bash fork/check-upstream-seams.sh
+
+      - name: Build upstream CLI
+        run: bash fork/build.sh
+
+      - name: Build Vim plugin
+        run: bun run --cwd packages/opencode-vim script/build.ts
+
+      - name: Host resolve and load check
+        run: bun run fork/check-plugin-load.mjs
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}-${{ github.sha }}
+          path: |
+            packages/cli/dist/**
+            fork/dist/plugin/**
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Package release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          linux=$(find "artifacts/fork-build-linux-x64-${GITHUB_SHA}" -type f -path '*/bin/opencode' | head -1)
+          macos=$(find "artifacts/fork-build-macos-arm64-${GITHUB_SHA}" -type f -path '*/bin/opencode' | head -1)
+          bundle="artifacts/fork-build-linux-x64-${GITHUB_SHA}/fork/dist/plugin"
+          echo "linux=$linux"
+          echo "macos=$macos"
+          chmod 755 "$linux" "$macos"
+          ls -l "$linux" "$macos"
+          test -x "$linux"
+          test -x "$macos"
+          test -f "$bundle/index.js"
+          test -f "$bundle/tui.js"
+          test -f "$bundle/package.json"
+          mkdir -p release/linux-x64 release/darwin-arm64
+          cp "$linux" release/linux-x64/opencode
+          cp "$macos" release/darwin-arm64/opencode
+          cp -R "$bundle" release/linux-x64/vim-plugin
+          cp -R "artifacts/fork-build-macos-arm64-${GITHUB_SHA}/fork/dist/plugin" release/darwin-arm64/vim-plugin
+          for target in linux-x64 darwin-arm64; do
+            printf '%s\n' \
+              '#!/bin/sh' \
+              'set -eu' \
+              'dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)' \
+              'export OPENCODE_CONFIG_CONTENT="{\"plugin\":[\"file://$dir/vim-plugin\"]}"' \
+              'exec "$dir/opencode" "$@"' > "release/$target/opencode-vim"
+            chmod 755 "release/$target/opencode-vim"
+            cp "release/$target/opencode-vim" "release/$target/vim"
+            chmod 755 "release/$target/vim"
+          done
+          printf '%s\n' 'Run ./opencode-vim from this directory. The launcher loads the bundled Vim TUI plugin.' 'On the standard OpenCode home screen, press g g to open the Vim home view.' > release/linux-x64/README.txt
+          cp release/linux-x64/README.txt release/darwin-arm64/README.txt
+          tar -czf opencode-vim-linux-x64.tar.gz -C release/linux-x64 .
+          tar -czf opencode-vim-darwin-arm64.tar.gz -C release/darwin-arm64 .
+          tar -tzf opencode-vim-linux-x64.tar.gz > linux-list.txt
+          tar -tzf opencode-vim-darwin-arm64.tar.gz > macos-list.txt
+          grep -Eqx '\./opencode' linux-list.txt
+          grep -Eqx '\./opencode' macos-list.txt
+          grep -Eqx '\./opencode-vim' linux-list.txt
+          grep -Eqx '\./opencode-vim' macos-list.txt
+          grep -Eqx '\./vim-plugin/tui\.js' linux-list.txt
+          grep -Eqx '\./vim-plugin/tui\.js' macos-list.txt
+          tar -czf opencode-vim-plugin.tar.gz -C "$bundle" .
+          tar -tzf opencode-vim-plugin.tar.gz | grep -q '^\./tui.js$'
+          tar -xOf opencode-vim-plugin.tar.gz ./package.json | python3 -c 'import json,sys;x=json.load(sys.stdin);assert x["exports"]["./tui"]=="./tui.js"'
+
+      - name: Publish release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          release_tag="$GITHUB_REF_NAME"
+          if gh release view "$release_tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$release_tag" --repo "$GITHUB_REPOSITORY" --clobber \
+              opencode-vim-linux-x64.tar.gz opencode-vim-darwin-arm64.tar.gz opencode-vim-plugin.tar.gz
+          else
+            gh release create "$release_tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "OpenCode Vim $release_tag" \
+              --notes "Automated OpenCode upstream sync with the Vim TUI integration. Binaries: Linux x64 and macOS arm64." \
+              --latest \
+              opencode-vim-linux-x64.tar.gz opencode-vim-darwin-arm64.tar.gz opencode-vim-plugin.tar.gz
+          fi
